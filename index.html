@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>食谱解析器</title>
+<style>
+:root{--primary:#d4600e;--bg:#f8f5f0;--card:#fff;--text:#333;--muted:#888;--border:#eee}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,system-ui,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+
+/* Header */
+.header{background:var(--primary);color:#fff;padding:16px;text-align:center;position:sticky;top:0;z-index:10;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+.header h1{font-size:1.3em;font-weight:600}
+.header p{font-size:.8em;opacity:.8;margin-top:2px}
+
+/* Input area */
+.input-area{padding:16px}
+.input-box{display:flex;gap:8px}
+.input-box textarea{flex:1;border:2px solid var(--border);border-radius:12px;padding:12px;font-size:1em;resize:none;height:56px;font-family:inherit;transition:border-color .2s}
+.input-box textarea:focus{outline:none;border-color:var(--primary)}
+.input-box button{background:var(--primary);color:#fff;border:none;border-radius:12px;padding:0 20px;font-size:1em;cursor:pointer;white-space:nowrap;font-weight:600;transition:opacity .2s}
+.input-box button:active{opacity:.7}
+.input-box button:disabled{opacity:.5}
+.hint{color:var(--muted);font-size:.75em;margin-top:6px;padding:0 4px}
+
+/* Loading */
+.loading{text-align:center;padding:40px;display:none}
+.loading.show{display:block}
+.spinner{width:36px;height:36px;border:3px solid var(--border);border-top-color:var(--primary);border-radius:50%;animation:spin .8s linear infinite;margin:0 auto 12px}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* Error */
+.error{background:#ffeaea;color:#c62828;padding:12px;border-radius:12px;margin:0 16px 12px;display:none;font-size:.9em}
+.error.show{display:block}
+
+/* Recipe card */
+.recipe-card{background:var(--card);border-radius:16px;margin:0 16px 16px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.recipe-cover{width:100%;max-height:240px;object-fit:cover;display:block}
+.recipe-body{padding:16px}
+.recipe-title{font-size:1.3em;font-weight:700;margin-bottom:4px}
+.recipe-source{font-size:.75em;color:var(--muted);margin-bottom:16px}
+.recipe-source a{color:var(--primary);text-decoration:none}
+
+.section-title{font-size:.9em;color:var(--primary);font-weight:600;margin:16px 0 8px;display:flex;align-items:center;gap:6px}
+
+/* Ingredients */
+.ingredients{display:grid;grid-template-columns:1fr 1fr;gap:0}
+.ingredient{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:.9em}
+.ingredient:nth-child(odd){padding-right:12px;border-right:1px solid var(--border)}
+.ingredient:nth-child(even){padding-left:12px}
+.ing-name{font-weight:500}
+.ing-amount{color:var(--muted)}
+
+/* Steps */
+.step{display:flex;gap:12px;margin:12px 0}
+.step-num{width:26px;height:26px;background:var(--primary);color:#fff;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:.8em;flex-shrink:0;margin-top:1px}
+.step-content{flex:1}
+.step-text{font-size:.9em;line-height:1.6}
+.step-img{width:100%;border-radius:8px;margin-top:8px}
+
+/* Delete button */
+.recipe-actions{padding:0 16px 16px;text-align:right}
+.btn-delete{background:none;border:1px solid #ddd;color:var(--muted);padding:6px 16px;border-radius:8px;font-size:.8em;cursor:pointer}
+
+/* History */
+.history-header{padding:16px 16px 8px;display:flex;justify-content:space-between;align-items:center}
+.history-header h2{font-size:1.1em;color:var(--text)}
+.history-count{font-size:.8em;color:var(--muted);background:var(--border);padding:2px 10px;border-radius:10px}
+
+/* Empty state */
+.empty{text-align:center;padding:60px 20px;color:var(--muted)}
+.empty-icon{font-size:3em;margin-bottom:12px}
+.empty p{font-size:.9em}
+
+/* Tab bar */
+.tabs{display:flex;border-bottom:1px solid var(--border);background:var(--card);margin:0 16px;border-radius:12px 12px 0 0;overflow:hidden}
+.tab{flex:1;text-align:center;padding:12px;font-size:.9em;cursor:pointer;color:var(--muted);transition:all .2s;border-bottom:2px solid transparent}
+.tab.active{color:var(--primary);border-bottom-color:var(--primary);font-weight:600}
+
+/* View toggle */
+.view{display:none}
+.view.active{display:block}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>🍳 食谱解析器</h1>
+  <p>粘贴小红书/下厨房链接，自动提取食谱</p>
+</div>
+
+<div class="input-area">
+  <div class="input-box">
+    <textarea id="urlInput" placeholder="粘贴链接到这里..." rows="1"></textarea>
+    <button id="parseBtn" onclick="parseRecipe()">解析</button>
+  </div>
+  <div class="hint">支持：下厨房菜谱链接、小红书笔记链接（图文/视频）</div>
+</div>
+
+<div class="error" id="errorBox"></div>
+<div class="loading" id="loading"><div class="spinner"></div><p>正在解析食谱...</p></div>
+
+<!-- Current result -->
+<div id="currentResult"></div>
+
+<!-- History -->
+<div class="history-header" id="historyHeader" style="display:none">
+  <h2>📚 历史食谱</h2>
+  <span class="history-count" id="historyCount">0</span>
+</div>
+<div id="historyList"></div>
+
+<div class="empty" id="emptyState">
+  <div class="empty-icon">🥘</div>
+  <p>还没有解析过食谱<br>粘贴一个链接试试吧</p>
+</div>
+
+<script>
+const API = window.location.origin;
+
+async function parseRecipe() {
+  const input = document.getElementById('urlInput');
+  const url = input.value.trim();
+  if (!url) return;
+
+  const btn = document.getElementById('parseBtn');
+  const loading = document.getElementById('loading');
+  const errorBox = document.getElementById('errorBox');
+
+  btn.disabled = true;
+  loading.classList.add('show');
+  errorBox.classList.remove('show');
+  document.getElementById('currentResult').innerHTML = '';
+
+  try {
+    const resp = await fetch(`${API}/api/parse`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({url})
+    });
+    const data = await resp.json();
+
+    if (data.success && data.recipe) {
+      document.getElementById('currentResult').innerHTML = renderRecipe(data.recipe, true);
+      input.value = '';
+      loadHistory();
+    } else {
+      errorBox.textContent = data.error || '解析失败';
+      errorBox.classList.add('show');
+    }
+  } catch(e) {
+    errorBox.textContent = '网络错误: ' + e.message;
+    errorBox.classList.add('show');
+  } finally {
+    btn.disabled = false;
+    loading.classList.remove('show');
+  }
+}
+
+function renderRecipe(r, isNew) {
+  const cover = r.cover_image ? `<img class="recipe-cover" src="${esc(r.cover_image)}" alt="${esc(r.title)}" onerror="this.style.display='none'">` : '';
+
+  const platform = r.source_platform === 'xiachufang' ? '下厨房' : '小红书';
+
+  let ingsHtml = '';
+  if (r.ingredients && r.ingredients.length) {
+    ingsHtml = `<div class="section-title">🥬 食材</div><div class="ingredients">`;
+    for (const ing of r.ingredients) {
+      ingsHtml += `<div class="ingredient"><span class="ing-name">${esc(ing.name)}</span><span class="ing-amount">${esc(ing.amount)}</span></div>`;
+    }
+    ingsHtml += `</div>`;
+  }
+
+  let stepsHtml = '';
+  if (r.steps && r.steps.length) {
+    stepsHtml = `<div class="section-title">👨‍🍳 做法</div>`;
+    for (const s of r.steps) {
+      const img = s.image ? `<img class="step-img" src="${esc(s.image)}" onerror="this.style.display='none'">` : '';
+      stepsHtml += `<div class="step"><div class="step-num">${s.number}</div><div class="step-content"><div class="step-text">${esc(s.text)}</div>${img}</div></div>`;
+    }
+  }
+
+  const badge = isNew ? '<span style="background:#e8f5e9;color:#2e7d32;font-size:.7em;padding:2px 8px;border-radius:8px;margin-left:8px">新</span>' : '';
+
+  return `
+    <div class="recipe-card">
+      ${cover}
+      <div class="recipe-body">
+        <div class="recipe-title">${esc(r.title)}${badge}</div>
+        <div class="recipe-source">来自 ${platform} ${r.source_url ? `· <a href="${esc(r.source_url)}" target="_blank">原文</a>` : ''}</div>
+        ${ingsHtml}
+        ${stepsHtml}
+      </div>
+      <div class="recipe-actions">
+        ${r.id ? `<button class="btn-delete" onclick="deleteRecipe(${r.id})">删除</button>` : ''}
+      </div>
+    </div>`;
+}
+
+async function loadHistory() {
+  try {
+    const resp = await fetch(`${API}/api/recipes`);
+    const recipes = await resp.json();
+    const list = document.getElementById('historyList');
+    const header = document.getElementById('historyHeader');
+    const empty = document.getElementById('emptyState');
+    const count = document.getElementById('historyCount');
+
+    if (recipes.length > 0) {
+      header.style.display = 'flex';
+      count.textContent = recipes.length;
+      list.innerHTML = recipes.map(r => renderRecipe(r, false)).join('');
+      empty.style.display = 'none';
+    } else {
+      header.style.display = 'none';
+      list.innerHTML = '';
+      if (!document.getElementById('currentResult').innerHTML) {
+        empty.style.display = 'block';
+      }
+    }
+  } catch(e) {}
+}
+
+async function deleteRecipe(id) {
+  if (!confirm('删除这个食谱？')) return;
+  await fetch(`${API}/api/recipes/${id}`, {method:'DELETE'});
+  loadHistory();
+}
+
+function esc(s) {
+  if (!s) return '';
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+// Auto-resize textarea
+document.getElementById('urlInput').addEventListener('input', function() {
+  this.style.height = '56px';
+  this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+});
+
+// Enter to submit
+document.getElementById('urlInput').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); parseRecipe(); }
+});
+
+// Load history on page load
+loadHistory();
+</script>
+</body>
+</html>

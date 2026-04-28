@@ -1,0 +1,6 @@
+*.db
+__pycache__/
+demo/
+*.tar.gz
+take_screenshots*.py
+plan.html
