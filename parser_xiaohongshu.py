@@ -225,7 +225,64 @@ def _smart_parse(title: str, desc: str, ocr_texts: list[str],
                 if step_num >= 12:
                     break
 
+    # If no ingredients found, infer from steps text
+    if not ingredients and steps:
+        ingredients = _infer_ingredients(steps)
+
     return ingredients, steps
+
+
+# Common Chinese cooking ingredients for inference
+KNOWN_INGREDIENTS = [
+    # Vegetables
+    "杏鲍菇", "番茄", "西红柿", "上海青", "青菜", "小白菜", "大白菜", "白菜",
+    "土豆", "洋葱", "胡萝卜", "红萝卜", "黄瓜", "茄子", "豆角", "四季豆",
+    "西兰花", "花菜", "菜花", "芹菜", "韭菜", "菠菜", "生菜", "莴笋",
+    "蘑菇", "香菇", "金针菇", "平菇", "木耳", "银耳", "豆芽", "藕", "莲藕",
+    "南瓜", "冬瓜", "丝瓜", "苦瓜", "秋葵", "玉米", "毛豆", "豌豆",
+    "辣椒", "青椒", "红椒", "尖椒", "小米椒", "彩椒", "大蒜", "蒜",
+    "生姜", "姜", "葱", "大葱", "小葱", "香葱", "洋葱",
+    "西芹", "芦笋", "山药", "紫薯", "红薯", "芋头",
+    # Proteins
+    "鸡蛋", "蛋", "鸡胸肉", "鸡腿", "鸡翅", "鸡肉", "鸡",
+    "猪肉", "五花肉", "排骨", "肉末", "肉馅", "里脊", "肉丝", "肉片",
+    "牛肉", "牛腩", "肥牛", "牛排",
+    "虾", "虾仁", "大虾", "基围虾", "鱼", "鱼片", "三文鱼", "鲈鱼", "带鱼",
+    "豆腐", "嫩豆腐", "老豆腐", "豆腐皮", "腐竹", "豆干",
+    "培根", "香肠", "火腿", "午餐肉",
+    # Staples
+    "米饭", "米", "面条", "面", "挂面", "意面", "年糕", "粉丝", "粉条",
+    "饺子皮", "馄饨皮", "蛋挞皮", "吐司", "面包",
+    # Seasonings
+    "盐", "糖", "白糖", "冰糖", "红糖", "酱油", "生抽", "老抽",
+    "醋", "料酒", "蚝油", "豆瓣酱", "番茄酱", "甜面酱", "辣椒酱",
+    "胡椒粉", "花椒", "八角", "桂皮", "香叶", "五香粉", "十三香",
+    "淀粉", "玉米淀粉", "面粉", "黄油", "橄榄油", "芝麻油", "香油",
+    "芝麻", "花生", "腰果", "核桃",
+    "牛奶", "奶油", "芝士", "奶酪", "炼乳",
+    # Fruits (used in cooking)
+    "芒果", "柠檬", "苹果", "菠萝", "椰浆",
+]
+
+
+def _infer_ingredients(steps: list[Step]) -> list[Ingredient]:
+    """Infer ingredients from step text by matching known ingredient names."""
+    all_text = " ".join(s.text for s in steps)
+    found = []
+    seen_names = set()
+
+    # Sort by length descending so longer names match first
+    sorted_ingredients = sorted(KNOWN_INGREDIENTS, key=len, reverse=True)
+
+    for name in sorted_ingredients:
+        if name in all_text and name not in seen_names:
+            # Skip if a longer name already covers this one
+            if any(name in existing for existing in seen_names):
+                continue
+            seen_names.add(name)
+            found.append(Ingredient(name=name, amount=""))
+
+    return found
 
 
 def _clean_lines(text: str) -> list[str]:
