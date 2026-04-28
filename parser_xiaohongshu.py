@@ -449,11 +449,36 @@ def _clean_lines(text: str) -> list[str]:
             continue
         if _is_noise(line):
             continue
-        # Remove lines that are just emojis
-        if re.match(r"^[\U0001F300-\U0001FAFF\s]+$", line):
+        # Remove hashtag lines entirely
+        if line.startswith("#") or re.match(r"^#\S+", line):
+            continue
+        # Remove lines that are mostly hashtags
+        if line.count("#") >= 2:
+            continue
+        # Strip all emojis from text (replace with empty)
+        line = _strip_emojis(line)
+        # Remove lines that became empty after emoji removal
+        if not line or len(line.strip()) < 2:
             continue
         lines.append(line)
     return lines
+
+
+def _strip_emojis(text: str) -> str:
+    """Remove emoji characters that may render as boxes."""
+    # Remove common emoji ranges
+    emoji_pattern = re.compile(
+        "["
+        "\U0001F300-\U0001FAFF"  # Misc symbols, emoticons, etc
+        "\U00002702-\U000027B0"  # Dingbats
+        "\U0000FE00-\U0000FE0F"  # Variation selectors
+        "\U0000200D"             # Zero width joiner
+        "\U00002600-\U000026FF"  # Misc symbols
+        "\U0000FFF0-\U0000FFFF"  # Specials
+        "\U00010000-\U0001F9FF"  # Extended
+        "]+", flags=re.UNICODE
+    )
+    return emoji_pattern.sub("", text).strip()
 
 
 def _clean_single(text: str) -> str:
@@ -519,7 +544,11 @@ def _extract_steps(lines: list[str], images: list[str]) -> list[Step]:
 
         if has_step_prefix or (in_section and len(line) > 5):
             text = step_pattern.sub("", line).strip() if has_step_prefix else line
+            text = _strip_emojis(text)
             if text and len(text) > 3 and not _is_noise(text):
+                # Skip hashtag lines
+                if text.startswith("#") or text.count("#") >= 2:
+                    continue
                 step_num += 1
                 img = images[step_num] if step_num < len(images) else ""
                 steps.append(Step(number=step_num, text=text, image=img))
