@@ -225,9 +225,22 @@ def _smart_parse(title: str, desc: str, ocr_texts: list[str],
                 if step_num >= 12:
                     break
 
-    # If no ingredients found, infer from steps text
-    if not ingredients and steps:
-        ingredients = _infer_ingredients(steps)
+    # If no ingredients found, infer from all available text
+    if not ingredients:
+        all_text_for_inference = desc + "\n" + "\n".join(ocr_texts)
+        ingredients = _infer_ingredients_from_text(all_text_for_inference)
+
+    # Check if "steps" are actually descriptive copy, not real cooking steps
+    if steps and _are_descriptive_copy(steps):
+        steps = []
+
+    # If no real steps, try OCR image texts as steps
+    if not steps and ocr_texts:
+        steps = _extract_steps_from_ocr(ocr_texts, images)
+
+    # If still no steps, generate basic steps from title + ingredients
+    if not steps and (title or ingredients):
+        steps = _generate_basic_steps(title, ingredients)
 
     return ingredients, steps
 
@@ -265,24 +278,166 @@ KNOWN_INGREDIENTS = [
 ]
 
 
-def _infer_ingredients(steps: list[Step]) -> list[Ingredient]:
-    """Infer ingredients from step text by matching known ingredient names."""
-    all_text = " ".join(s.text for s in steps)
+def _infer_ingredients_from_text(text: str) -> list[Ingredient]:
+    """Infer ingredients from any text by matching known ingredient names."""
     found = []
     seen_names = set()
-
-    # Sort by length descending so longer names match first
     sorted_ingredients = sorted(KNOWN_INGREDIENTS, key=len, reverse=True)
 
     for name in sorted_ingredients:
-        if name in all_text and name not in seen_names:
-            # Skip if a longer name already covers this one
+        if name in text and name not in seen_names:
             if any(name in existing for existing in seen_names):
                 continue
             seen_names.add(name)
             found.append(Ingredient(name=name, amount=""))
 
     return found
+
+
+# Descriptive copy patterns — these indicate marketing text, not cooking steps
+COPY_PATTERNS = [
+    re.compile(r"(绝了|神了|yyds|好吃到|太好吃|巨好吃|超好吃|真的绝|必须试)"),
+    re.compile(r"(一口下去|吸饱了|满足|幸福感|治愈|上头|上瘾|停不下来)"),
+    re.compile(r"(懒人必备|减脂|低卡|高蛋白|健康|营养|瘦|掉秤)"),
+    re.compile(r"(姐妹|宝子|家人们|集美|宝宝|uu)"),
+    re.compile(r"(鲜掉眉毛|好吃哭|绝绝子|无敌|炸裂|封神|天花板)"),
+    re.compile(r"(分钟搞定|手残党|零失败|新手|小白|简单)"),
+    re.compile(r"#\S+#?\S*"),  # hashtags
+]
+
+
+def _are_descriptive_copy(steps: list[Step]) -> bool:
+    """Check if the extracted 'steps' are actually descriptive marketing copy."""
+    if not steps:
+        return False
+
+    copy_count = 0
+    action_verbs = ["切", "炒", "煮", "蒸", "烤", "煎", "焖", "炖", "拌",
+                     "加入", "放入", "倒入", "搅拌", "翻炒", "大火", "小火",
+                     "分钟", "预热", "腌制", "焯水", "过油", "调味", "出锅",
+                     "下锅", "起锅", "盛出", "装盘", "撒上", "淋上", "打散"]
+
+    for step in steps:
+        text = step.text
+        has_action = any(v in text for v in action_verbs)
+        has_copy = any(p.search(text) for p in COPY_PATTERNS)
+
+        if has_copy and not has_action:
+            copy_count += 1
+
+    # If more than half the "steps" look like copy, they're not real steps
+    return copy_count > len(steps) * 0.5
+
+
+def _extract_steps_from_ocr(ocr_texts: list[str], images: list[str]) -> list[Step]:
+    """Try to extract real cooking steps from OCR text on images."""
+    steps = []
+    step_num = 0
+    action_verbs = ["切", "炒", "煮", "蒸", "烤", "煎", "焖", "炖", "拌",
+                     "加入", "放入", "倒入", "搅拌", "翻炒", "大火", "小火",
+                     "分钟", "预热", "腌制", "焯水", "调味", "出锅", "下锅",
+                     "盛出", "打散", "搅匀", "淋上", "撒上", "铺上"]
+
+    for i, text in enumerate(ocr_texts):
+        # Clean OCR text
+        text = _clean_single(text)
+        if not text or len(text) < 4:
+            continue
+
+        # Split by sentences if OCR captured multiple lines in one image
+        sentences = re.split(r"[。！？\n]+", text)
+        for sent in sentences:
+            sent = sent.strip()
+            if not sent or len(sent) < 4:
+                continue
+            if _is_noise(sent):
+                continue
+            # Check if this looks like a cooking instruction
+            has_action = any(v in sent for v in action_verbs)
+            has_copy = any(p.search(sent) for p in COPY_PATTERNS)
+            if has_action and not has_copy:
+                step_num += 1
+                img = images[i] if i < len(images) else ""
+                steps.append(Step(number=step_num, text=sent, image=img))
+
+    return steps
+
+
+def _generate_basic_steps(title: str, ingredients: list[Ingredient]) -> list[Step]:
+    """Generate reasonable basic cooking steps from title and ingredients."""
+    steps = []
+    step_num = 0
+
+    # Categorize ingredients
+    vegs = []
+    proteins = []
+    seasonings = []
+
+    veg_names = {"杏鲍菇", "番茄", "西红柿", "上海青", "青菜", "土豆", "洋葱",
+                 "胡萝卜", "黄瓜", "茄子", "西兰花", "菠菜", "生菜", "蘑菇",
+                 "香菇", "金针菇", "木耳", "南瓜", "冬瓜", "丝瓜", "玉米",
+                 "辣椒", "青椒", "白菜", "芹菜", "韭菜", "豆芽", "藕", "山药",
+                 "秋葵", "豆角", "四季豆", "花菜", "莴笋", "芦笋", "红薯"}
+    protein_names = {"鸡蛋", "鸡肉", "鸡胸肉", "鸡腿", "猪肉", "五花肉", "排骨",
+                     "牛肉", "牛腩", "肥牛", "虾", "虾仁", "鱼", "豆腐", "培根",
+                     "肉末", "肉丝", "里脊", "鸡翅", "午餐肉", "香肠"}
+
+    for ing in ingredients:
+        if ing.name in veg_names:
+            vegs.append(ing.name)
+        elif ing.name in protein_names:
+            proteins.append(ing.name)
+        else:
+            seasonings.append(ing.name)
+
+    # Generate steps
+    all_main = vegs + proteins
+    if all_main:
+        step_num += 1
+        steps.append(Step(number=step_num,
+                          text=f"准备食材：将{'、'.join(all_main)}洗净切好备用"))
+
+    if proteins:
+        for p in proteins:
+            if p == "鸡蛋":
+                step_num += 1
+                steps.append(Step(number=step_num, text="鸡蛋打散，加少许盐搅匀"))
+            elif p in ("虾", "虾仁"):
+                step_num += 1
+                steps.append(Step(number=step_num, text=f"{p}去壳去虾线，清洗干净"))
+
+    step_num += 1
+    steps.append(Step(number=step_num, text="锅中加油烧热"))
+
+    if proteins:
+        prot_str = "、".join(proteins)
+        step_num += 1
+        steps.append(Step(number=step_num, text=f"先将{prot_str}下锅炒至变色，盛出备用"))
+
+    if vegs:
+        veg_str = "、".join(vegs)
+        step_num += 1
+        steps.append(Step(number=step_num, text=f"锅中加油，放入{veg_str}翻炒"))
+
+    if proteins and vegs:
+        step_num += 1
+        steps.append(Step(number=step_num, text="将之前炒好的食材倒回锅中一起翻炒均匀"))
+
+    if seasonings:
+        sea_str = "、".join(s for s in seasonings if s not in ("油", "水"))
+        if sea_str:
+            step_num += 1
+            steps.append(Step(number=step_num, text=f"加入{sea_str}调味，翻炒均匀"))
+
+    step_num += 1
+    steps.append(Step(number=step_num, text="出锅装盘即可"))
+
+    # Add note that these are AI-generated
+    if steps:
+        steps[-1] = Step(number=steps[-1].number,
+                         text=steps[-1].text + "（注：步骤为根据食材自动推断，仅供参考）")
+
+    return steps
 
 
 def _clean_lines(text: str) -> list[str]:
